@@ -152,8 +152,24 @@ model MaintenanceSchedule {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   car             Car       @relation(fields: [carId], references: [id], onDelete: Cascade)
+  logs            ScheduleLog[]
 
   @@unique([carId, type])
+}
+
+// Cada "Registrar" de um lembrete (ex.: cada conferência de óleo)
+model ScheduleLog {
+  id         String              @id @default(uuid())
+  scheduleId String
+  date       DateTime
+  mileage    Float?
+  photoData  String?             @db.Text
+  // Miniatura ~96px da 1a foto: é o que as listagens carregam
+  thumbData  String?             @db.Text
+  createdAt  DateTime            @default(now())
+  schedule   MaintenanceSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@index([scheduleId, date])
 }
 
 model Trip {

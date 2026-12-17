@@ -1,5 +1,5 @@
 import prisma from '@/lib/prisma';
-import { MaintenanceSchedule } from '@prisma/client';
+import { MaintenanceSchedule, Prisma } from '@prisma/client';
 import { serializePhotos } from '@/lib/photos';
 
 export interface CreateScheduleInput {
@@ -11,6 +11,18 @@ export interface CreateScheduleInput {
   lastDoneMileage?: number | null;
   lastDoneDate?: string | Date | null;
   photos?: string[] | null;
+  thumb?: string | null;
+}
+
+/** Item do histórico de um lembrete: registro próprio, manutenção ou lavagem do mesmo tipo. */
+export interface ScheduleHistoryEntry {
+  id: string;
+  kind: 'registro' | 'manutencao' | 'lavagem';
+  date: Date;
+  mileage: number | null;
+  note: string | null;
+  thumbData: string | null;
+  hasPhotos: boolean;
 }
 
 export type ScheduleStatus = 'atrasado' | 'proximo' | 'ok' | 'sem_referencia';
@@ -203,12 +215,25 @@ export class MaintenanceScheduleService {
         lastDoneMileage: input.lastDoneMileage ?? null,
         lastDoneDate: input.lastDoneDate ? new Date(input.lastDoneDate) : null,
         photoData: serializePhotos(input.photos),
+        ...(input.lastDoneDate
+          ? {
+              logs: {
+                create: {
+                  date: new Date(input.lastDoneDate),
+                  mileage: input.lastDoneMileage ?? null,
+                  photoData: serializePhotos(input.photos),
+                  thumbData: input.thumb ?? null,
+                },
+              },
+            }
+          : {}),
       },
     });
   }
 
   /**
    * Atualiza um lembrete. Garante segurança pelo userId do dono do carro.
+   * A última execução não muda aqui: ela vem do histórico (markDone / deleteLog).
    */
   static async update(id: string, userId: string, input: CreateScheduleInput) {
     const schedule = await prisma.maintenanceSchedule.findUnique({
@@ -237,22 +262,14 @@ export class MaintenanceScheduleService {
         intervalKm: input.intervalKm || null,
         intervalDays: input.intervalDays || null,
         intervalMonths: input.intervalMonths || null,
-        lastDoneMileage: input.lastDoneMileage ?? null,
-        lastDoneDate: input.lastDoneDate ? new Date(input.lastDoneDate) : null,
         // undefined = cliente não enviou fotos; mantém as existentes
         ...(input.photos !== undefined ? { photoData: serializePhotos(input.photos) } : {}),
       },
     });
   }
 
-  /**
-   * Registra a última execução (ex.: conferiu o óleo hoje) sem mexer no resto do lembrete.
-   */
-  static async markDone(
-    id: string,
-    userId: string,
-    input: { date: string; mileage: number | null; photos?: string[] | null }
-  ) {
+  /** Garante que o lembrete pertence a um carro do usuário. */
+  private static async verifyScheduleOwner(id: string, userId: string) {
     const schedule = await prisma.maintenanceSchedule.findUnique({
       where: { id },
       include: { car: true },
@@ -262,13 +279,111 @@ export class MaintenanceScheduleService {
       throw new Error('Lembrete não encontrado ou acesso não autorizado.');
     }
 
-    return prisma.maintenanceSchedule.update({
-      where: { id },
+    return schedule;
+  }
+
+  /** A última execução do lembrete é sempre o registro de data mais recente. */
+  private static async syncLastDone(tx: Prisma.TransactionClient, scheduleId: string) {
+    const latest = await tx.scheduleLog.findFirst({
+      where: { scheduleId },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+    });
+    return tx.maintenanceSchedule.update({
+      where: { id: scheduleId },
       data: {
-        lastDoneDate: new Date(input.date),
-        lastDoneMileage: input.mileage,
-        ...(input.photos !== undefined ? { photoData: serializePhotos(input.photos) } : {}),
+        lastDoneDate: latest?.date ?? null,
+        lastDoneMileage: latest?.mileage ?? null,
+        // Registro sem foto mantém a imagem atual do cartão
+        ...(latest?.photoData ? { photoData: latest.photoData } : {}),
       },
+    });
+  }
+
+  /**
+   * Registra uma execução (ex.: conferiu o óleo hoje) no histórico do lembrete.
+   */
+  static async markDone(
+    id: string,
+    userId: string,
+    input: { date: string; mileage: number | null; photos?: string[] | null; thumb?: string | null }
+  ) {
+    await this.verifyScheduleOwner(id, userId);
+
+    return prisma.$transaction(async (tx) => {
+      await tx.scheduleLog.create({
+        data: {
+          scheduleId: id,
+          date: new Date(input.date),
+          mileage: input.mileage,
+          photoData: serializePhotos(input.photos),
+          thumbData: input.thumb ?? null,
+        },
+      });
+      return this.syncLastDone(tx, id);
+    });
+  }
+
+  /**
+   * Tudo o que já foi feito deste tipo, do mais recente ao mais antigo.
+   */
+  static async history(id: string, userId: string): Promise<ScheduleHistoryEntry[]> {
+    const { carId, type } = await this.verifyScheduleOwner(id, userId);
+
+    const [logs, withPhotos, washes, maintenances] = await Promise.all([
+      prisma.scheduleLog.findMany({
+        where: { scheduleId: id },
+        omit: { photoData: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.scheduleLog.findMany({
+        where: { scheduleId: id, photoData: { not: null } },
+        select: { id: true },
+      }),
+      type === 'Lavagem'
+        ? prisma.washRecord.findMany({ where: { carId }, select: { id: true, date: true, mileage: true, washType: true } })
+        : [],
+      type === 'Lavagem'
+        ? []
+        : prisma.maintenance.findMany({
+            where: { carId, type },
+            select: { id: true, date: true, mileage: true, description: true },
+          }),
+    ]);
+    const photoIds = new Set(withPhotos.map((l) => l.id));
+    const none = { thumbData: null, hasPhotos: false };
+
+    return [
+      ...logs.map((l) => ({
+        id: l.id,
+        kind: 'registro' as const,
+        date: l.date,
+        mileage: l.mileage,
+        note: null,
+        thumbData: l.thumbData,
+        hasPhotos: photoIds.has(l.id),
+      })),
+      ...washes.map((w) => ({ id: w.id, kind: 'lavagem' as const, date: w.date, mileage: w.mileage, note: w.washType, ...none })),
+      ...maintenances.map((m) => ({ id: m.id, kind: 'manutencao' as const, date: m.date, mileage: m.mileage, note: m.description, ...none })),
+    ].sort((a, b) => b.date.getTime() - a.date.getTime());
+  }
+
+  /** Registro do histórico, só se o carro for do usuário. */
+  static async getLog(logId: string, userId: string) {
+    const log = await prisma.scheduleLog.findFirst({
+      where: { id: logId, schedule: { car: { userId } } },
+    });
+    if (!log) {
+      throw new Error('Registro não encontrado ou acesso não autorizado.');
+    }
+    return log;
+  }
+
+  /** Apaga um registro feito por engano e recalcula a última execução. */
+  static async deleteLog(logId: string, userId: string) {
+    const log = await this.getLog(logId, userId);
+    return prisma.$transaction(async (tx) => {
+      await tx.scheduleLog.delete({ where: { id: logId } });
+      return this.syncLastDone(tx, log.scheduleId);
     });
   }
 
