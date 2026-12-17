@@ -1037,7 +1037,7 @@ export default function CarDetailClient({ initial }: { initial: CarDetailInitial
       ) : activeTab === 'lembretes' ? (
         /* Lembretes de Manutenção Tab View */
         <div className="lg:h-full lg:min-h-0">
-          <SchedulesPanel carId={car.id} fillHeight />
+          <SchedulesPanel carId={car.id} currentMileage={car.currentMileage} fillHeight />
         </div>
       ) : activeTab === 'seguro' ? (
         <div className="lg:h-full lg:min-h-0">

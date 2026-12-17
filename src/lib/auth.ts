@@ -102,6 +102,7 @@ export async function getAuthenticatedUserProfile() {
       name: true,
       email: true,
       createdAt: true,
+      googleAvatarUrl: true,
     },
   });
 }

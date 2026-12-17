@@ -19,6 +19,8 @@ export interface ScheduleWithStatus {
   lastDoneDate: string | null;
   photoData: string | null;
   status: 'atrasado' | 'proximo' | 'ok' | 'sem_referencia';
+  lastMileage: number | null;
+  lastDate: string | null;
   nextDueMileage: number | null;
   nextDueDate: string | null;
   kmRemaining: number | null;
@@ -87,20 +89,24 @@ export function AlertsBell() {
   const close = useCallback(() => setOpen(false), []);
   const ref = useDismiss(open, close);
 
-  // Rebusca ao trocar de carro e de página (ex.: depois de registrar uma manutenção)
+  // Rebusca ao trocar de carro, de página e quando a aba Lembretes muda algo
   useEffect(() => {
     if (!selectedCarId) return;
     let active = true;
-    fetch(`/api/cars/${selectedCarId}/schedules`)
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => {
-        if (active) setSchedules(data);
-      })
-      .catch(() => {
-        if (active) setSchedules([]);
-      });
+    const load = () =>
+      fetch(`/api/cars/${selectedCarId}/schedules`)
+        .then((res) => (res.ok ? res.json() : []))
+        .then((data) => {
+          if (active) setSchedules(data);
+        })
+        .catch(() => {
+          if (active) setSchedules([]);
+        });
+    load();
+    window.addEventListener('schedules-changed', load);
     return () => {
       active = false;
+      window.removeEventListener('schedules-changed', load);
     };
   }, [selectedCarId, pathname]);
 

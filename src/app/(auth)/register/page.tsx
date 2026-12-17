@@ -1,5 +1,6 @@
 'use client';
 
+import LoginVerification from "@/components/LoginVerification";
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useForm } from 'react-hook-form';
@@ -16,6 +17,8 @@ export default function RegisterPage() {
   const { register: registerUser } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [verification, setVerification] = useState(0);
 
   const {
     register: registerField,
@@ -34,10 +37,12 @@ export default function RegisterPage() {
     try {
       setError(null);
       setSubmitting(true);
-      await registerUser(data.name, data.email, data.password);
+      await registerUser(data.name, data.email, data.password, captchaToken);
     } catch (err: any) {
       setError(err.message || 'Erro ao criar conta. Tente novamente.');
     } finally {
+      setCaptchaToken("");
+      setVerification((value) => value + 1);
       setSubmitting(false);
     }
   };
@@ -114,9 +119,10 @@ export default function RegisterPage() {
           </div>
 
           {/* Botão Registrar */}
+          <LoginVerification key={verification} onToken={setCaptchaToken} />
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !captchaToken}
             className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-md shadow-lg hover:shadow-xl disabled:bg-blue-400 transition-all flex items-center justify-center gap-2 mt-2"
           >
             {submitting ? (

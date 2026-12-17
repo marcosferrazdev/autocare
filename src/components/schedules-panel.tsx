@@ -23,6 +23,8 @@ import {
 
 const SCHEDULE_TYPES = [
   'Troca de óleo',
+  'Conferência de óleo',
+  'Calibragem de pneu',
   'Preventiva',
   'Freios',
   'Suspensão',
@@ -33,13 +35,26 @@ const SCHEDULE_TYPES = [
   'Correia dentada',
   'Bateria',
   'Alinhamento e balanceamento',
-  'Calibragem de pneu',
   'Lavagem',
   'Seguro',
-  'Financiamento',
   'Corretiva',
   'Outro',
 ];
+
+/** Intervalo em dias sugerido ao criar lembretes de conferência rápida. */
+const SUGGESTED_DAYS: Record<string, string> = {
+  'Conferência de óleo': '15',
+  'Calibragem de pneu': '15',
+};
+
+/** Parcelas e seguro: a data vem da aba própria, então não há o que registrar aqui. */
+const isBill = (type: string) => /^(Financiamento|Empréstimo|Seguro)/.test(type);
+
+const apiError = (data: any, fallback: string): string =>
+  (Object.values(data.details ?? {}).flat()[0] as string) || data.error || fallback;
+
+/** Data local de hoje em AAAA-MM-DD (toISOString viraria o dia à noite no Brasil). */
+const todayISO = () => new Date().toLocaleDateString('sv-SE');
 
 const statusConfig = {
   atrasado: { label: 'Atrasada', icon: AlertTriangle, badge: 'bg-red-100 text-red-700', iconColor: 'text-red-600' },
@@ -68,7 +83,21 @@ const emptyForm: ScheduleFormState = {
   lastDoneDate: '',
 };
 
-export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; fillHeight?: boolean }) {
+/** Troca o tipo e ajusta o intervalo sugerido, sem apagar o que a pessoa digitou. */
+function withType(form: ScheduleFormState, type: string): ScheduleFormState {
+  const typed = form.intervalDays && form.intervalDays !== SUGGESTED_DAYS[form.type];
+  return { ...form, type, intervalDays: typed ? form.intervalDays : SUGGESTED_DAYS[type] ?? '' };
+}
+
+export function SchedulesPanel({
+  carId,
+  currentMileage,
+  fillHeight = false,
+}: {
+  carId: string;
+  currentMileage: number;
+  fillHeight?: boolean;
+}) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
 
@@ -81,6 +110,11 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
   const [photos, setPhotos] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [registering, setRegistering] = useState<ScheduleWithStatus | null>(null);
+  const [done, setDone] = useState({ date: '', mileage: '' });
+
+  // Só existe um lembrete por tipo em cada carro
+  const usedTypes = schedules.filter((s) => s.id !== editing?.id).map((s) => s.type);
 
   const fetchSchedules = async () => {
     try {
@@ -101,9 +135,48 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [carId]);
 
+  const refresh = () => {
+    fetchSchedules();
+    window.dispatchEvent(new Event('schedules-changed'));
+  };
+
+  const openRegister = (schedule: ScheduleWithStatus) => {
+    setRegistering(schedule);
+    setDone({ date: todayISO(), mileage: currentMileage ? String(currentMileage) : '' });
+    setPhotos(parsePhotos(schedule.photoData));
+    setFormError(null);
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!registering) return;
+    setFormError(null);
+    try {
+      setSubmitting(true);
+      const res = await fetch(`/api/schedules/${registering.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: done.date,
+          mileage: done.mileage ? Number(done.mileage) : null,
+          photos,
+        }),
+      });
+      if (!res.ok) throw new Error(apiError(await res.json(), 'Erro ao registrar.'));
+      toast(`${registering.type}: registrado!`);
+      setRegistering(null);
+      refresh();
+    } catch (err: any) {
+      setFormError(err.message || 'Erro ao registrar.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const openAdd = () => {
     setEditing(null);
-    setForm(emptyForm);
+    const free = SCHEDULE_TYPES.find((t) => !schedules.some((s) => s.type === t));
+    setForm(withType(emptyForm, free ?? emptyForm.type));
     setPhotos([]);
     setFormError(null);
     setShowModal(true);
@@ -160,13 +233,12 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
           });
 
       if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.error || 'Erro ao salvar lembrete.');
+        throw new Error(apiError(await res.json(), 'Erro ao salvar lembrete.'));
       }
 
       toast(editing ? 'Lembrete atualizado com sucesso!' : 'Lembrete criado com sucesso!');
       setShowModal(false);
-      fetchSchedules();
+      refresh();
     } catch (err: any) {
       setFormError(err.message || 'Erro ao salvar lembrete.');
     } finally {
@@ -184,7 +256,7 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
     try {
       const res = await fetch(`/api/schedules/${schedule.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Erro ao excluir lembrete.');
-      setSchedules((prev) => prev.filter((s) => s.id !== schedule.id));
+      refresh();
       toast('Lembrete excluído.');
     } catch (err: any) {
       toast(err.message || 'Erro ao excluir lembrete.', 'error');
@@ -211,8 +283,8 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
       </div>
 
       <p className={`text-xs text-slate-500 leading-relaxed shrink-0 ${fillHeight ? 'mt-3 mb-3' : '-mt-1'}`}>
-        Defina intervalos por quilometragem e/ou tempo (dias ou meses). O sistema cruza com o histórico
-        de manutenções e lavagens e a quilometragem atual do veículo para avisar quando algo estiver vencendo.
+        Conferiu o óleo ou calibrou os pneus? Toque em Registrar no lembrete e o próximo aviso é recalculado.
+        Manutenções e lavagens cadastradas no histórico também contam.
       </p>
 
       {loading ? (
@@ -224,7 +296,7 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
           <BellRing className="h-10 w-10 text-slate-200 mx-auto mb-3" />
           <p className="text-slate-500 text-sm font-semibold mb-1">Nenhum lembrete configurado</p>
           <p className="text-slate-400 text-xs max-w-sm mx-auto leading-relaxed">
-            Exemplo: troca de óleo a cada 10.000 km ou 12 meses; lavagem a cada 14 dias.
+            Exemplo: conferência de óleo e calibragem a cada 15 dias; troca de óleo a cada 10.000 km.
             Assim que configurar, os avisos aparecerão aqui e no dashboard.
           </p>
         </div>
@@ -240,7 +312,8 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
               >
                 <Icon className={`h-5 w-5 shrink-0 mt-0.5 ${config.iconColor}`} />
                 <PhotoThumb photos={parsePhotos(s.photoData)} size="w-14 h-14" />
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-0 sm:flex sm:items-center sm:justify-between sm:gap-4">
+                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-sm font-bold text-slate-800">{s.type}</p>
                     <span className={`text-[0.65rem] font-bold uppercase tracking-wide px-2 py-0.5 rounded-md ${config.badge}`}>
@@ -249,6 +322,11 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
                   </div>
                   {s.description && <p className="text-xs text-slate-500 mt-0.5">{s.description}</p>}
                   <div className="flex items-center gap-3 flex-wrap text-xs text-slate-400 mt-1.5">
+                    {!isBill(s.type) && (s.lastDate !== null || s.lastMileage !== null) && (
+                      <span className="font-semibold text-slate-600">
+                        Última: {[s.lastDate && formatDate(s.lastDate), s.lastMileage !== null && formatMileage(s.lastMileage)].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
                     {s.intervalKm != null && s.intervalKm > 0 && (
                       <span>A cada {formatMileage(s.intervalKm)}</span>
                     )}
@@ -270,12 +348,21 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
                     )}
                     {s.status === 'sem_referencia' && (
                       <span className="italic">
-                        {s.type === 'Lavagem'
-                          ? 'Registre uma lavagem ou informe a última execução ao editar.'
-                          : 'Registre uma manutenção deste tipo ou informe a última execução ao editar.'}
+                        Toque em Registrar para informar a última vez.
                       </span>
                     )}
                   </div>
+                 </div>
+                  {!isBill(s.type) && (
+                    <button
+                      type="button"
+                      onClick={() => openRegister(s)}
+                      aria-label={`Registrar ${s.type}`}
+                      className="mt-3 sm:mt-0 shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-100"
+                    >
+                      <CheckCircle2 className="h-4 w-4" /> Registrar
+                    </button>
+                  )}
                 </div>
                 <div className="absolute right-2 top-2 z-30" data-schedule-menu={s.id}>
                   <button
@@ -301,17 +388,20 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
                         role="menu"
                         className="absolute right-0 top-9 z-30 w-32 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
                       >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setOpenMenuId(null);
-                            openEdit(s);
-                          }}
-                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-600"
-                        >
-                          <Edit className="h-3.5 w-3.5" /> Editar
-                        </button>
+                        {/* "Financiamento: X" é gerado pela aba Financiamento e não aceita edição aqui */}
+                        {SCHEDULE_TYPES.includes(s.type) && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              openEdit(s);
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-600"
+                          >
+                            <Edit className="h-3.5 w-3.5" /> Editar
+                          </button>
+                        )}
                         <button
                           type="button"
                           role="menuitem"
@@ -330,6 +420,87 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal de registro rápido */}
+      {registering && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm"
+          onClick={() => setRegistering(null)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="register-title"
+            onSubmit={handleRegister}
+            className="bg-white rounded-lg shadow-2xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto animate-fade-in space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h3 id="register-title" className="font-bold text-slate-900 text-base">Registrar: {registering.type}</h3>
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                Atualiza só o lembrete. Para guardar custo e peças, cadastre na aba {registering.type === 'Lavagem' ? 'Lavadas' : 'Manutenções'}.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="done-date" className="block text-xs font-bold text-slate-600 mb-1.5">Quando *</label>
+                <input
+                  id="done-date"
+                  type="date"
+                  required
+                  max={todayISO()}
+                  value={done.date}
+                  onChange={(e) => setDone((d) => ({ ...d, date: e.target.value }))}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="done-mileage" className="block text-xs font-bold text-slate-600 mb-1.5">
+                  Km {registering.intervalKm ? '*' : '(opcional)'}
+                </label>
+                <input
+                  id="done-mileage"
+                  type="number"
+                  min="0"
+                  step="any"
+                  required={!!registering.intervalKm}
+                  value={done.mileage}
+                  onChange={(e) => setDone((d) => ({ ...d, mileage: e.target.value }))}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500"
+                />
+              </div>
+            </div>
+            <PhotoPicker
+              photos={photos}
+              onChange={setPhotos}
+              label="Fotos"
+              hint="Ex.: foto da vareta de óleo ou do pneu."
+            />
+            {formError && (
+              <div role="alert" className="p-3 bg-red-50 text-red-700 border border-red-100 rounded-md text-xs">
+                {formError}
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setRegistering(null)}
+                className="px-4 py-2.5 rounded-md text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-5 py-2.5 rounded-md text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors shadow-sm disabled:opacity-60 flex items-center gap-2"
+              >
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                Registrar
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -360,11 +531,16 @@ export function SchedulesPanel({ carId, fillHeight = false }: { carId: string; f
                 <label className="block text-xs font-bold text-slate-600 mb-1.5">Tipo *</label>
                 <select
                   value={form.type}
-                  onChange={(e) => setForm((f) => ({ ...f, type: e.target.value }))}
+                  onChange={(e) => {
+                    const type = e.target.value;
+                    setForm((f) => (editing ? { ...f, type } : withType(f, type)));
+                  }}
                   className="w-full bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500"
                 >
                   {SCHEDULE_TYPES.map((t) => (
-                    <option key={t} value={t}>{t}</option>
+                    <option key={t} value={t} disabled={usedTypes.includes(t)}>
+                      {t}{usedTypes.includes(t) ? ' (já criado)' : ''}
+                    </option>
                   ))}
                 </select>
               </div>
