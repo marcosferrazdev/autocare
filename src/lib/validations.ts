@@ -183,6 +183,7 @@ export const MaintenanceScheduleSchema = z
     lastDoneMileage: z.coerce.number().min(0, 'A quilometragem não pode ser negativa').optional().nullable(),
     lastDoneDate: z.string().optional().nullable().or(z.literal('')),
     photos: PhotosSchema,
+    thumb: ThumbSchema,
   })
   .refine((data) => data.intervalKm || data.intervalDays || data.intervalMonths, {
     message: 'Informe pelo menos um intervalo (km, dias ou meses)',
@@ -194,6 +195,7 @@ export const ScheduleDoneSchema = z.object({
   date: z.iso.date('Informe a data'),
   mileage: z.number().min(0, 'A quilometragem não pode ser negativa').nullable(),
   photos: PhotosSchema,
+  thumb: ThumbSchema,
 });
 
 // Validação de Viagem

@@ -5,7 +5,7 @@ import { formatDate, formatMileage } from '@/lib/formatters';
 import { useToast } from '@/components/ui/toast';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { ScheduleWithStatus } from '@/components/maintenance-alerts';
-import { PhotoPicker, PhotoThumb } from '@/components/photo-picker';
+import { PhotoPicker, PhotoThumb, makeThumb } from '@/components/photo-picker';
 import { parsePhotos } from '@/lib/photos';
 import {
   BellRing,
@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   HelpCircle,
   EllipsisVertical,
+  History,
   X,
 } from 'lucide-react';
 
@@ -62,6 +63,24 @@ const statusConfig = {
   ok: { label: 'Em dia', icon: CheckCircle2, badge: 'bg-emerald-100 text-emerald-700', iconColor: 'text-emerald-600' },
   sem_referencia: { label: 'Sem referência', icon: HelpCircle, badge: 'bg-slate-100 text-slate-600', iconColor: 'text-slate-400' },
 } as const;
+
+interface HistoryEntry {
+  id: string;
+  kind: 'registro' | 'manutencao' | 'lavagem';
+  date: string;
+  mileage: number | null;
+  note: string | null;
+  thumbData: string | null;
+  hasPhotos: boolean;
+}
+
+const HISTORY_LABEL = { registro: 'Registro', manutencao: 'Manutenção', lavagem: 'Lavagem' } as const;
+
+const loadLogPhotos = async (id: string) => {
+  const res = await fetch(`/api/schedule-logs/${id}`);
+  if (!res.ok) throw new Error('Erro ao carregar as fotos.');
+  return parsePhotos((await res.json()).photoData);
+};
 
 interface ScheduleFormState {
   type: string;
@@ -112,6 +131,9 @@ export function SchedulesPanel({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [registering, setRegistering] = useState<ScheduleWithStatus | null>(null);
   const [done, setDone] = useState({ date: '', mileage: '' });
+  const [historyOf, setHistoryOf] = useState<ScheduleWithStatus | null>(null);
+  // null = carregando
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
 
   // Só existe um lembrete por tipo em cada carro
   const usedTypes = schedules.filter((s) => s.id !== editing?.id).map((s) => s.type);
@@ -143,8 +165,38 @@ export function SchedulesPanel({
   const openRegister = (schedule: ScheduleWithStatus) => {
     setRegistering(schedule);
     setDone({ date: todayISO(), mileage: currentMileage ? String(currentMileage) : '' });
-    setPhotos(parsePhotos(schedule.photoData));
+    setPhotos([]);
     setFormError(null);
+  };
+
+  const openHistory = async (schedule: ScheduleWithStatus) => {
+    setHistoryOf(schedule);
+    setHistory(null);
+    try {
+      const res = await fetch(`/api/schedules/${schedule.id}/history`);
+      if (!res.ok) throw new Error(apiError(await res.json(), 'Erro ao carregar o histórico.'));
+      setHistory(await res.json());
+    } catch (err: any) {
+      setHistoryOf(null);
+      toast(err.message || 'Erro ao carregar o histórico.', 'error');
+    }
+  };
+
+  const handleDeleteLog = async (entry: HistoryEntry) => {
+    const ok = await confirm({
+      title: 'Excluir registro',
+      message: `Deseja excluir o registro de ${formatDate(entry.date)}? O próximo aviso será recalculado.`,
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/schedule-logs/${entry.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(apiError(await res.json(), 'Erro ao excluir o registro.'));
+      setHistory((prev) => prev && prev.filter((h) => h.id !== entry.id));
+      toast('Registro excluído.');
+      refresh();
+    } catch (err: any) {
+      toast(err.message || 'Erro ao excluir o registro.', 'error');
+    }
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -160,6 +212,7 @@ export function SchedulesPanel({
           date: done.date,
           mileage: done.mileage ? Number(done.mileage) : null,
           photos,
+          thumb: await makeThumb(photos),
         }),
       });
       if (!res.ok) throw new Error(apiError(await res.json(), 'Erro ao registrar.'));
@@ -208,6 +261,7 @@ export function SchedulesPanel({
     }
 
     const payload = {
+      thumb: await makeThumb(photos),
       type: form.type,
       description: form.description || null,
       intervalKm: form.intervalKm ? Number(form.intervalKm) : null,
@@ -249,7 +303,7 @@ export function SchedulesPanel({
   const handleDelete = async (schedule: ScheduleWithStatus) => {
     const ok = await confirm({
       title: 'Excluir lembrete',
-      message: `Deseja excluir o lembrete de "${schedule.type}"? Você não receberá mais avisos deste tipo de manutenção.`,
+      message: `Deseja excluir o lembrete de "${schedule.type}"? Você não receberá mais avisos e os registros feitos nele também serão apagados.`,
     });
     if (!ok) return;
 
@@ -354,14 +408,24 @@ export function SchedulesPanel({
                   </div>
                  </div>
                   {!isBill(s.type) && (
-                    <button
-                      type="button"
-                      onClick={() => openRegister(s)}
-                      aria-label={`Registrar ${s.type}`}
-                      className="mt-3 sm:mt-0 shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-100"
-                    >
-                      <CheckCircle2 className="h-4 w-4" /> Registrar
-                    </button>
+                    <div className="mt-3 sm:mt-0 shrink-0 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openRegister(s)}
+                        aria-label={`Registrar ${s.type}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-100"
+                      >
+                        <CheckCircle2 className="h-4 w-4" /> Registrar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openHistory(s)}
+                        aria-label={`Ver histórico de ${s.type}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-bold text-slate-600 transition-colors hover:text-slate-800"
+                      >
+                        <History className="h-4 w-4" /> Histórico
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="absolute right-2 top-2 z-30" data-schedule-menu={s.id}>
@@ -423,6 +487,75 @@ export function SchedulesPanel({
         </div>
       )}
 
+      {/* Histórico do lembrete */}
+      {historyOf && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm"
+          onClick={() => setHistoryOf(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="history-title"
+            className="bg-white rounded-lg shadow-2xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h3 id="history-title" className="font-bold text-slate-900 text-base">Histórico: {historyOf.type}</h3>
+              <button
+                type="button"
+                onClick={() => setHistoryOf(null)}
+                aria-label="Fechar histórico"
+                className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 transition-colors"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {history === null ? (
+              <div className="flex justify-center py-8">
+                <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
+              </div>
+            ) : history.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">
+                Nada registrado ainda. Toque em Registrar quando fizer.
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-200">
+                {history.map((h) => (
+                  <li key={h.id} className="flex items-center gap-3 py-3">
+                    <PhotoThumb
+                      thumb={h.thumbData}
+                      hasPhotos={h.hasPhotos}
+                      loadPhotos={() => loadLogPhotos(h.id)}
+                      size="w-11 h-11"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold text-slate-800">
+                        {formatDate(h.date)}
+                        {h.mileage !== null && <span className="font-medium text-slate-500"> · {formatMileage(h.mileage)}</span>}
+                      </p>
+                      <p className="text-xs text-slate-500 truncate">
+                        {[HISTORY_LABEL[h.kind], h.note].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                    {h.kind === 'registro' && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteLog(h)}
+                        aria-label={`Excluir registro de ${formatDate(h.date)}`}
+                        className="p-2 rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Modal de registro rápido */}
       {registering && (
         <div
@@ -440,7 +573,7 @@ export function SchedulesPanel({
             <div>
               <h3 id="register-title" className="font-bold text-slate-900 text-base">Registrar: {registering.type}</h3>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Atualiza só o lembrete. Para guardar custo e peças, cadastre na aba {registering.type === 'Lavagem' ? 'Lavadas' : 'Manutenções'}.
+                Fica guardado no histórico do lembrete. Para anotar custo e peças, cadastre na aba {registering.type === 'Lavagem' ? 'Lavadas' : 'Manutenções'}.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -598,6 +731,9 @@ export function SchedulesPanel({
               </p>
 
               <div className="pt-2 border-t border-slate-100">
+                {/* Ao editar, a última vez vem do histórico: corrige-se por lá */}
+                {!editing && (
+                <>
                 <p className="text-xs font-bold text-slate-600 mb-1">Última execução (opcional)</p>
                 <p className="text-[11px] text-slate-400 mb-3 leading-relaxed">
                   {form.type === 'Lavagem'
@@ -626,6 +762,8 @@ export function SchedulesPanel({
                     />
                   </div>
                 </div>
+                </>
+                )}
 
                 <div className="mt-4">
                   <PhotoPicker
