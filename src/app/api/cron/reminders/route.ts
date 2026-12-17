@@ -15,6 +15,9 @@ export const dynamic = 'force-dynamic';
  * MaintenanceSchedule e pular os notificados nas últimas 24h.
  */
 export async function GET(request: Request) {
+  if (process.env.REMINDERS_ENABLED === 'false') {
+    return NextResponse.json({ error: 'Lembretes por e-mail desativados neste ambiente.' }, { status: 503 });
+  }
   const secret = process.env.CRON_SECRET;
   const auth = request.headers.get('authorization');
   if (!secret || auth !== `Bearer ${secret}`) {

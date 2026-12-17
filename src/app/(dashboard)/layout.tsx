@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/providers/auth-provider';
 import { CarProvider, useCar } from '@/components/providers/car-provider';
@@ -190,6 +191,8 @@ function UserMenu() {
   const ref = useDismiss(open, close);
   // O usuário vem do navegador; até montar, o HTML do servidor não o conhece
   const mounted = useMounted();
+  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
+  const avatar = mounted && user?.googleAvatarUrl !== failedAvatar ? user?.googleAvatarUrl : null;
   const initials = ((mounted && user?.name) || '')
     .split(' ')
     .filter(Boolean)
@@ -206,7 +209,10 @@ function UserMenu() {
         aria-label="Conta"
         className="relative flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-[13px] font-bold text-blue-800 shadow-sm"
       >
-        {initials}
+        {avatar ? (
+          <Image src={avatar} alt="" width={40} height={40} unoptimized referrerPolicy="no-referrer"
+            className="h-10 w-10 rounded-full object-cover" onError={() => setFailedAvatar(avatar)} />
+        ) : initials}
         <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg)] bg-emerald-500" />
       </button>
       {open && (

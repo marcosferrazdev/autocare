@@ -1,7 +1,7 @@
 import { Resend } from 'resend';
 import type { UpcomingSchedule } from '@/services/maintenance-schedule-service';
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+let resend: Resend | undefined;
 const FROM = process.env.RESEND_FROM || 'AutoCare <onboarding@resend.dev>';
 
 function line(s: UpcomingSchedule): string {
@@ -23,6 +23,9 @@ export async function sendReminderEmail(
   carLabel: string,
   due: UpcomingSchedule[]
 ): Promise<void> {
+  // The VPS can serve the app while email reminders are explicitly disabled.
+  // Initialize the provider only when an authorized reminder is actually sent.
+  if (!resend) resend = new Resend(process.env.RESEND_API_KEY);
   const html = `
     <p>Olá, ${userName}!</p>
     <p>Estes lembretes do seu <strong>${carLabel}</strong> precisam de atenção:</p>

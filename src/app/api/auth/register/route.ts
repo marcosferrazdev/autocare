@@ -1,3 +1,4 @@
+import { verifyLoginChallenge } from "@/lib/login-verification";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { RegisterSchema } from '@/lib/validations';
@@ -6,6 +7,9 @@ import { hashPassword, signToken, setAuthCookie } from '@/lib/auth';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    if (!(await verifyLoginChallenge(body?.captchaToken))) {
+      return NextResponse.json({ error: "Conclua a verificação de segurança e tente novamente." }, { status: 400 });
+    }
     
     // Validar corpo da requisição
     const result = RegisterSchema.safeParse(body);

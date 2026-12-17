@@ -1,3 +1,4 @@
+import { verifyLoginChallenge } from "@/lib/login-verification";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { LoginSchema } from '@/lib/validations';
@@ -6,6 +7,9 @@ import { comparePassword, signToken, setAuthCookie } from '@/lib/auth';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    if (!(await verifyLoginChallenge(body?.captchaToken))) {
+      return NextResponse.json({ error: "Conclua a verificação de segurança e tente novamente." }, { status: 400 });
+    }
     
     // Validar corpo da requisição
     const result = LoginSchema.safeParse(body);
@@ -47,6 +51,7 @@ export async function POST(request: Request) {
       id: user.id,
       name: user.name,
       email: user.email,
+      googleAvatarUrl: user.googleAvatarUrl,
     }, { status: 200 });
 
   } catch (error) {

@@ -162,15 +162,9 @@ export default function Home() {
               <>
                 <Link
                   href="/login"
-                  className="text-slate-400 hover:text-white font-medium text-sm transition-all px-3 py-2"
-                >
-                  Entrar
-                </Link>
-                <Link
-                  href="/register"
                   className="bg-blue-600 hover:bg-blue-500 text-white font-semibold px-4 py-2 rounded-xl text-sm transition-all"
                 >
-                  Criar conta
+                  Entrar
                 </Link>
               </>
             )}
@@ -183,6 +177,9 @@ export default function Home() {
         <section className="max-w-6xl mx-auto px-6 pt-16 pb-20 md:pt-24 md:pb-28">
           <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <div>
+              <p className="inline-flex mb-5 rounded-full border border-blue-400/30 bg-blue-500/10 px-3 py-1 text-sm font-semibold text-blue-200">
+                Lançamento em breve
+              </p>
               <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight leading-[1.1] mb-6">
                 Tire o histórico do seu carro do
                 <span className="text-blue-400"> porta-luvas</span>.
@@ -204,12 +201,6 @@ export default function Home() {
                 ) : (
                   <>
                     <Link
-                      href="/register"
-                      className="bg-blue-600 hover:bg-blue-500 text-white font-semibold px-7 py-3.5 rounded-xl transition-all text-center flex items-center justify-center gap-2 shadow-lg shadow-blue-900/40"
-                    >
-                      Começar agora, é grátis <ArrowRight className="h-4 w-4" />
-                    </Link>
-                    <Link
                       href="/login"
                       className="border border-white/10 hover:border-white/25 hover:bg-white/5 text-slate-300 font-semibold px-7 py-3.5 rounded-xl transition-all text-center"
                     >
@@ -222,7 +213,7 @@ export default function Home() {
               <ul className="space-y-2 text-sm text-slate-500">
                 <li className="flex items-center gap-2">
                   <span className="h-1 w-1 rounded-full bg-blue-400" />
-                  Sem cartão de crédito, sem pegadinha
+                  Novos cadastros estão temporariamente fechados
                 </li>
                 <li className="flex items-center gap-2">
                   <span className="h-1 w-1 rounded-full bg-blue-400" />
@@ -350,10 +341,10 @@ export default function Home() {
             <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-4">
               Seu carro tem história.
               <br />
-              <span className="text-blue-400">Comece a registrá-la hoje.</span>
+              <span className="text-blue-400">Registre cada etapa.</span>
             </h2>
             <p className="text-slate-400 mb-8 max-w-md mx-auto">
-              Crie a conta, cadastre o carro e faça o primeiro registro ainda hoje.
+              Se você já tem conta, entre para continuar acompanhando seu veículo.
             </p>
             {user ? (
               <Link
@@ -364,10 +355,10 @@ export default function Home() {
               </Link>
             ) : (
               <Link
-                href="/register"
+                href="/login"
                 className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold px-8 py-4 rounded-xl transition-all shadow-lg shadow-blue-900/40"
               >
-                Criar conta grátis <ArrowRight className="h-4 w-4" />
+                Já tenho conta <ArrowRight className="h-4 w-4" />
               </Link>
             )}
           </div>

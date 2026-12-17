@@ -17,6 +17,8 @@ export type ScheduleStatus = 'atrasado' | 'proximo' | 'ok' | 'sem_referencia';
 
 export interface UpcomingSchedule extends MaintenanceSchedule {
   status: ScheduleStatus;
+  lastMileage: number | null;
+  lastDate: Date | null;
   nextDueMileage: number | null;
   nextDueDate: Date | null;
   kmRemaining: number | null;
@@ -163,6 +165,8 @@ export class MaintenanceScheduleService {
       return {
         ...schedule,
         status,
+        lastMileage: baselineMileage,
+        lastDate: baselineDate,
         nextDueMileage,
         nextDueDate,
         kmRemaining,
@@ -236,6 +240,33 @@ export class MaintenanceScheduleService {
         lastDoneMileage: input.lastDoneMileage ?? null,
         lastDoneDate: input.lastDoneDate ? new Date(input.lastDoneDate) : null,
         // undefined = cliente não enviou fotos; mantém as existentes
+        ...(input.photos !== undefined ? { photoData: serializePhotos(input.photos) } : {}),
+      },
+    });
+  }
+
+  /**
+   * Registra a última execução (ex.: conferiu o óleo hoje) sem mexer no resto do lembrete.
+   */
+  static async markDone(
+    id: string,
+    userId: string,
+    input: { date: string; mileage: number | null; photos?: string[] | null }
+  ) {
+    const schedule = await prisma.maintenanceSchedule.findUnique({
+      where: { id },
+      include: { car: true },
+    });
+
+    if (!schedule || schedule.car.userId !== userId) {
+      throw new Error('Lembrete não encontrado ou acesso não autorizado.');
+    }
+
+    return prisma.maintenanceSchedule.update({
+      where: { id },
+      data: {
+        lastDoneDate: new Date(input.date),
+        lastDoneMileage: input.mileage,
         ...(input.photos !== undefined ? { photoData: serializePhotos(input.photos) } : {}),
       },
     });

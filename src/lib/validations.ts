@@ -169,6 +169,7 @@ export const MaintenanceScheduleSchema = z
         'Bateria',
         'Alinhamento e balanceamento',
         'Calibragem de pneu',
+        'Conferência de óleo',
         'Lavagem',
         'Seguro',
         'Outro',
@@ -187,6 +188,13 @@ export const MaintenanceScheduleSchema = z
     message: 'Informe pelo menos um intervalo (km, dias ou meses)',
     path: ['intervalKm'],
   });
+
+// Registro de "fiz agora" em um lembrete existente
+export const ScheduleDoneSchema = z.object({
+  date: z.iso.date('Informe a data'),
+  mileage: z.number().min(0, 'A quilometragem não pode ser negativa').nullable(),
+  photos: PhotosSchema,
+});
 
 // Validação de Viagem
 export const TripSchema = z
